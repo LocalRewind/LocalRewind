@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDisplayName</key><string>Local Rewind</string>
+<key>CFBundleName</key><string>Local Rewind</string>
+<key>CFBundleIconFile</key><string>AppIcon.icns</string>
+<key>CFBundleIdentifier</key><string>com.localrecorder.app</string>
+<key>CFBundleExecutable</key><string>LocalRecorder</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>UTExportedTypeDeclarations</key><array><dict><key>UTTypeIdentifier</key><string>com.localrecorder.rewind-archive</string><key>UTTypeDescription</key><string>Local Rewind Archive</string><key>UTTypeConformsTo</key><array><string>public.data</string></array><key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>lrew</string></array></dict></dict></array>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>LSUIElement</key><true/>
+<key>NSAppleEventsUsageDescription</key><string>Local Rewind reads the active browser tab title and URL to recognize meeting pages before showing recording reminders.</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Local Rewind shows upcoming meetings and reminds you to record two minutes after a meeting starts.</string>
+<key>NSMicrophoneUsageDescription</key><string>Local Rewind needs microphone access to capture your voice during meetings.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Local Rewind captures system audio to record meeting participants. It does not capture your screen or video.</string>
+</dict></plist>
