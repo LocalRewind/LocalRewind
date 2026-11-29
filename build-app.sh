@@ -10,7 +10,7 @@ swift build --package-path "$ROOT" --scratch-path "$ROOT/.build" -c release
 BIN_DIR="$(swift build --package-path "$ROOT" --scratch-path "$ROOT/.build" -c release --show-bin-path)"
 BIN="$BIN_DIR/LocalRecorder"
 test -x "$BIN"
-APP="$ROOT/../Local Rewind.app"
+APP="$ROOT/Local Rewind.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/LocalRecorder"
