@@ -1,0 +1,122 @@
+.editorial-main {
+  margin-block: clamp(2.5rem, 7vw, 6rem);
+}
+
+.editorial-heading {
+  display: grid;
+  gap: .85rem;
+  justify-items: start;
+  margin-bottom: clamp(1.75rem, 4vw, 3rem);
+}
+
+.editorial .editorial-heading h1 {
+  font-size: clamp(2.4rem, 5vw, 4.75rem);
+  letter-spacing: -.055em;
+}
+
+.editorial nav a[aria-current="page"]:not(.button) {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: .25em;
+}
+
+.post-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.post-list li, .editorial-panel {
+  padding: clamp(1.25rem, 3vw, 2rem);
+  border: 1px solid var(--edge);
+  border-radius: 1rem;
+  background: var(--surface);
+}
+
+.editorial .post-list h2, .featured-posts .post-list h3, .editorial-panel h2, .post-body h2 {
+  font-size: clamp(1.4rem, 2.7vw, 2rem);
+  letter-spacing: -.035em;
+}
+
+.post-list :is(h2, h3) {
+  margin-top: .5rem;
+  text-wrap: pretty;
+}
+
+.post-list :is(h2, h3) a, .editorial-panel a:not(.button), .post a:not(.button) {
+  color: var(--accent);
+  text-underline-offset: .17em;
+}
+
+.post-list li {
+  position: relative;
+}
+
+.post-list :is(h2, h3) a {
+  text-decoration-thickness: .07em;
+}
+
+.post-list :is(h2, h3) a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.post-list li:hover, .post-list li:focus-within {
+  border-color: var(--accent);
+}
+
+.post-list :is(h2, h3) a:is(:hover, :focus-visible) {
+  text-decoration-thickness: .12em;
+}
+
+.featured-posts .post-list {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  margin-block: 1.25rem;
+}
+
+.post {
+  max-width: 46rem;
+  margin-inline: auto;
+}
+
+.post-body {
+  font-size: clamp(1rem, 1.6vw, 1.125rem);
+  line-height: 1.75;
+}
+
+.post-body h2 {
+  margin-top: 1.75em;
+  text-wrap: pretty;
+}
+
+.editorial-panel {
+  margin-top: 2rem;
+}
+
+.editorial-panel .button, .post-next {
+  margin-top: 1rem;
+}
+
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem 1.5rem;
+  padding: 0;
+  margin: 1.25rem 0 0;
+  list-style: none;
+}
+
+.buy-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(1.5rem, 4vw, 3rem);
+  align-items: start;
+}
+
+@media (max-width: 720px) {
+  .buy-layout { grid-template-columns: 1fr; }
+}

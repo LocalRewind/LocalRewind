@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to check a meeting recorder’s privacy claims in the source code | Local Rewind</title>
+  <meta name="description" content="Use a simple reading plan to find the Swift files behind recording, local storage, and on-device transcription in Local Rewind.">
+  <link rel="canonical" href="https://localrewind.com/blog/check-meeting-recorder-source-code/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Local Rewind">
+  <meta property="og:title" content="How to check a meeting recorder’s privacy claims in the source code">
+  <meta property="og:description" content="Use a simple reading plan to find the Swift files behind recording, local storage, and on-device transcription in Local Rewind.">
+  <meta property="og:url" content="https://localrewind.com/blog/check-meeting-recorder-source-code/">
+  <meta property="og:image" content="https://localrewind.com/assets/demo-poster.jpg">
+  <meta property="og:image:alt" content="Local Rewind showing a sample meeting summary and action items">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    "headline": "How to check a meeting recorder’s privacy claims in the source code",
+    "description": "Use a simple reading plan to find the Swift files behind recording, local storage, and on-device transcription in Local Rewind.",
+    "url": "https://localrewind.com/blog/check-meeting-recorder-source-code/",
+    "mainEntityOfPage": "https://localrewind.com/blog/check-meeting-recorder-source-code/",
+    "publisher": {
+      "@type": "Organization",
+      "name": "Local Rewind",
+      "url": "https://localrewind.com/"
+    }
+  }
+  </script>
+  <link rel="icon" href="../../assets/icon.png">
+  <link rel="stylesheet" href="../../site.css">
+  <link rel="stylesheet" href="../../sales.css">
+  <link rel="stylesheet" href="../../editorial.css">
+</head>
+<body class="sales studio editorial">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="sales-header">
+    <div class="bar">
+      <a class="brand" href="../../"><img src="../../assets/icon.png" width="38" height="38" alt="">Local Rewind</a>
+      <nav aria-label="Site">
+        <a href="../../">Home</a>
+        <a href="../../blog/">Blog</a>
+        <a href="../../about/">About</a>
+        <a href="../../buy/" class="button">Buy</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main" class="editorial-main">
+    <article class="post">
+      <header class="editorial-heading">
+        <a class="secondary" href="../">All posts</a>
+        <p class="eyebrow">Source code</p>
+        <h1>How to check a meeting recorder’s privacy claims in the source code</h1>
+      </header>
+      <div class="post-body">
+        <p>A privacy promise is easier to evaluate when you can see how the app works. Local Rewind makes its Swift source available to inspect. You can read it yourself or ask someone you trust to check a specific claim. Even if you have never written Swift, you can start with a few file names and a narrow question about what happens to a meeting.</p>
+        <h2>Start with one promise</h2>
+        <p>Write down what you want to check in plain words. For example, “When I stop recording, where does the audio file go?” That question is much easier to follow than “Is this whole app private?” Once you find the audio path, you can ask a second question about what happens when the transcript is made.</p>
+        <p>The <a href="../../#source">Local Rewind homepage</a> has a Code link that leads to the Swift source. Start with the files that match the question. Use the file list as a map, then look for actions such as starting a recording, saving it, or sending a file to the transcription service. Names help you find useful places to read, but the calls between files are what show how the app works.</p>
+        <h2>Follow a recording to a file</h2>
+        <p>RecordingLifecycleService.swift and AudioRecordingService.swift are good starting points for the recording flow. Look for where the app prepares its output and what it does after recording stops. If a function hands the work to another part of the app, follow that call. You can write down the file name and step in your own words as you go.</p>
+        <p>Next, look at the meeting library. RecorderDatabase.swift is a place to see how the app records details in its local database. An easy way to keep your notes clear is to give each kind of data its own line. The audio file, the transcript, and the meeting entry can have different roles even though the app brings them together in one view.</p>
+        <h2>Check how text is made</h2>
+        <p>SpeechTranscriptionService.swift is the place to start for speech-to-text work. It lets you check what reads the recording and where the result goes. MeetingProcessingService.swift shows how meeting work is scheduled and how steps depend on one another. Read one step at a time. It is normal to go back to a previous file when you hit a name you have not seen before.</p>
+        <p>If you find code that downloads an assistant model, check what the request is for. Downloading a model is a setup step. Sending a transcript to another computer to create a summary would be a different step. Looking at the input and output of a request is more informative than simply looking for whether the app can use a network.</p>
+        <h2>Match your review to the version you use</h2>
+        <p>Keep a link to the version you looked at if you want to return to it. Code changes over time, and a finding about one version may need to be checked again after an update. A reader who can build the app can also compare what they see with a test meeting on their own Mac. Use a short sample that does not contain anything sensitive.</p>
+        <p>Source access gives you a way to ask precise questions. You can point to the file that handles a task, show the step you followed, and ask about anything that remains unclear. That is more useful than taking a broad claim on faith. For an initial review, tracing one recording from the Stop button to the saved file is already a good start.</p>
+      </div>
+      <aside class="editorial-panel" aria-label="Local Rewind purchase information">
+        <h2>Get Local Rewind for Mac</h2>
+        <p>Coming soon as a one-time purchase. Read about availability and Mac requirements.</p>
+        <a class="button" href="../../buy/">Visit the buy page</a>
+      </aside>
+      <p class="post-next">Read next <a href="../on-device-meeting-recorder/">What an on-device meeting recorder does with your data</a></p>
+    </article>
+  </main>
+  <footer class="sales-footer">
+    <a class="brand" href="../../"><img src="../../assets/icon.png" width="32" height="32" alt="">Local Rewind</a>
+    <nav aria-label="Footer">
+      <a href="../../blog/">Blog</a>
+      <a href="../../about/">About us</a>
+      <a href="../../buy/">Buy</a>
+      <a href="mailto:getlocalrewind@gmail.com">Email</a>
+    </nav>
+  </footer>
+</body>
+</html>
