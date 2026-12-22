@@ -4,6 +4,54 @@ import XCTest
 @testable import LocalRecorder
 
 final class DatabaseFailureTests: XCTestCase {
+    @MainActor
+    func testAdvancedAssistantDefaultsPersistForVisibleControls() throws {
+        try withStore { url, _ in
+            let folder = url.deletingLastPathComponent()
+            let database = RecorderDatabase(url: url)
+            let model = RecorderModel(database: database, libraryDirectory: folder, outputDirectory: folder)
+            XCTAssertEqual(model.answeringContextWindow, 4_096)
+            XCTAssertEqual(model.answeringKVCacheSize, 4_096)
+            model.answeringModel = .apple
+            model.answeringTimelineBatchSize = 1
+            model.answeringQuestionChunkTokenSize = 1000
+            model.answeringContextWindow = 8_192
+            model.answeringKVCacheSize = 8_192
+            model.answeringMLXCacheLimitBytes = 64 * 1024 * 1024
+            model.restoreAdvancedAssistantDefaults()
+            XCTAssertEqual(model.answeringTimelineBatchSize, MeetingModelConfiguration.defaultTimelineBatchSize)
+            XCTAssertEqual(model.answeringQuestionChunkTokenSize, MeetingModelConfiguration.defaultQuestionChunkTokenSize)
+            XCTAssertEqual(model.answeringContextWindow, 8_192)
+            model.answeringModel = .qwen3_4b
+            model.restoreAdvancedAssistantDefaults()
+            let saved = RecorderModel(database: database, libraryDirectory: folder, outputDirectory: folder)
+            XCTAssertEqual(saved.answeringModel, .qwen3_4b)
+            XCTAssertEqual(saved.answeringContextWindow, MeetingModelConfiguration.defaultContextWindow)
+            XCTAssertEqual(saved.answeringKVCacheSize, MeetingModelConfiguration.defaultKVCacheSize)
+            XCTAssertEqual(saved.answeringMLXCacheLimitBytes, MeetingModelConfiguration.defaultMLXCacheLimitBytes)
+            XCTAssertEqual(saved.answeringTimelineBatchSize, MeetingModelConfiguration.defaultTimelineBatchSize)
+            XCTAssertEqual(saved.answeringQuestionChunkTokenSize, MeetingModelConfiguration.defaultQuestionChunkTokenSize)
+        }
+    }
+
+    @MainActor
+    func testIgnoredMicrophoneAppsPersistAndCanBeRemoved() throws {
+        try withStore { url, _ in
+            @MainActor func reopen() -> MeetingDetectionService {
+                let service = MeetingDetectionService(database: RecorderDatabase(url: url), userDefaults: .standard)
+                service.loadIgnoredMicrophoneApps()
+                return service
+            }
+            let service = reopen()
+            service.setMicrophoneIgnored(true, bundleID: "example.dictation")
+            service.setMicrophoneIgnored(true, bundleID: "example.music")
+            let reloaded = reopen()
+            XCTAssertEqual(reloaded.ignoredMicrophoneApps, ["example.dictation", "example.music"])
+            reloaded.setMicrophoneIgnored(false, bundleID: "example.music")
+            XCTAssertEqual(reopen().ignoredMicrophoneApps, ["example.dictation"])
+        }
+    }
+
     private func withStore(_ body: (URL, OpaquePointer) throws -> Void) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

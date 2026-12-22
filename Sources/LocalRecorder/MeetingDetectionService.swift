@@ -1,13 +1,12 @@
 import AppKit
+import Foundation
 import Combine
-import CryptoKit
 import EventKit
 import os
 import UserNotifications
 
 @MainActor
 final class MeetingDetectionService: NSObject, ObservableObject {
-    @Published var activeAppName = "No meeting detected"
     private let database: RecorderDatabase
     private let userDefaults: UserDefaults
     var recordingState: () -> (Bool, Date?, String?) = { (false, nil, nil) }
@@ -23,8 +22,6 @@ final class MeetingDetectionService: NSObject, ObservableObject {
         self.database = database
         self.userDefaults = userDefaults
         super.init()
-        handledCandidateKeys = userDefaults.dictionary(forKey: handledCandidatesSetting) as? [String: TimeInterval] ?? [:]
-        pruneHandledMeetingCandidates()
         do { calendarMeetingFlags = try database.calendarMeetingFlags() }
         catch { onPersistenceError?(error.localizedDescription) }
     }
@@ -126,35 +123,51 @@ final class MeetingDetectionService: NSObject, ObservableObject {
 
     private var calendarEndReminderIDs: Set<String> = []
     private var monitorTimer: Timer?
-    private var candidateSince: Date?
-    private var candidateKey: String?
-    private var reminderDeliveredForCurrentCandidate = false
-    private var handledCandidateKeys: [String: TimeInterval] = [:]
-    private let handledCandidatesSetting = "handled_meeting_candidate_hashes"
-    private var meetingLookupInProgress = false
-    private var appActivationGeneration = 0
+    @Published private(set) var ignoredMicrophoneApps: Set<String> = []
+    private let ignoredAppsKey = "ignored_microphone_apps"
+    private var remindedBundleID: String?
+
+    func setMicrophoneIgnored(_ ignored: Bool, bundleID: String) {
+        guard !bundleID.isEmpty else { return }
+        var ids = ignoredMicrophoneApps
+        if ignored { ids.insert(bundleID) } else { ids.remove(bundleID) }
+        guard persist({
+            let data = try JSONEncoder().encode(ids.sorted())
+            try database.setStringSetting(String(decoding: data, as: UTF8.self), for: ignoredAppsKey)
+        }) else { return }
+        ignoredMicrophoneApps = ids
+        if ignored && remindedBundleID == bundleID {
+            microphoneReminder = MicrophoneReminder()
+            remindedBundleID = nil
+        }
+    }
+
+    private var microphoneReminder = MicrophoneReminder()
+    @Published private(set) var microphoneActive = false
+    private var microphonePollInProgress = false
     private var lastCalendarReminderCheck: Date?
     private let calendarReminderHistoryKey = "calendar_reminder_history"
-    private let meetingApps: Set<String> = [
-        "us.zoom.xos", "com.microsoft.teams2", "com.microsoft.teams",
-        "com.apple.FaceTime", "com.cisco.webexmeetingsapp", "Cisco-Systems.Spark", "com.skype.skype",
-        "com.logmein.GoToMeeting"
-    ]
+
+    func loadIgnoredMicrophoneApps() {
+        do {
+            let json = try database.stringSetting(for: ignoredAppsKey) ?? "[]"
+            ignoredMicrophoneApps = try JSONDecoder().decode(Set<String>.self, from: Data(json.utf8))
+        } catch { onPersistenceError?(error.localizedDescription) }
+    }
 
     func startMonitoring() {
+        loadIgnoredMicrophoneApps()
         calendarAccessGranted = EKEventStore.authorizationStatus(for: .event) == .fullAccess
         if calendarAccessGranted { refreshCalendarEvents() }
         NotificationCenter.default.addObserver(self, selector: #selector(calendarStoreDidChange), name: .EKEventStoreChanged, object: eventStore)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(frontmostAppDidChange), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         monitorTimer?.invalidate()
         monitorTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.pruneHandledMeetingCandidates()
                 self?.checkCalendarReminders()
-                await self?.pollFrontmostApp()
+                await self?.pollMicrophone()
             }
         }
-        Task { await pollFrontmostApp() }
+        Task { await pollMicrophone() }
         checkCalendarReminders()
     }
 
@@ -162,14 +175,6 @@ final class MeetingDetectionService: NSObject, ObservableObject {
         lastCalendarReminderCheck = nil
         refreshCalendarEvents()
         checkCalendarReminders()
-    }
-
-    @objc private func frontmostAppDidChange() {
-        appActivationGeneration += 1
-        // Opening Local Rewind to check detection must not restart the reminder delay.
-        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier != Bundle.main.bundleIdentifier {
-            resetMeetingCandidate()
-        }
     }
 
     private func checkCalendarReminders() {
@@ -249,142 +254,45 @@ final class MeetingDetectionService: NSObject, ObservableObject {
         }
     }
 
-    private func pruneHandledMeetingCandidates() {
-        let cutoff = Date().timeIntervalSince1970 - 24 * 60 * 60
-        let recent = handledCandidateKeys.filter { $0.value > cutoff }
-        guard recent.count != handledCandidateKeys.count else { return }
-        handledCandidateKeys = recent
-        userDefaults.set(recent, forKey: handledCandidatesSetting)
-    }
-
-    private func markMeetingCandidateHandled(_ key: String) {
-        if candidateKey == key { reminderDeliveredForCurrentCandidate = true }
-        handledCandidateKeys[key] = Date().timeIntervalSince1970
-        userDefaults.set(handledCandidateKeys, forKey: handledCandidatesSetting)
-    }
-
-    private var lastMeetingBrowser: NSRunningApplication?
-
-    private func pollFrontmostApp() async {
-        let frontmost = NSWorkspace.shared.frontmostApplication
-        if let frontmost, let id = frontmost.bundleIdentifier, BrowserMeetingDetectionService.browserApps.contains(id) {
-            lastMeetingBrowser = frontmost
-        }
-        let inspectingOwnApp = frontmost?.bundleIdentifier == Bundle.main.bundleIdentifier
-        guard let app = inspectingOwnApp ? lastMeetingBrowser : frontmost,
-              let bundleID = app.bundleIdentifier else { resetMeetingCandidate(); return }
-        let appKey = "\(bundleID)-\(app.processIdentifier)"
-        if meetingApps.contains(bundleID) {
-            considerMeetingCandidate(key: appKey, name: app.localizedName ?? "Meeting app", pageTitle: nil, delay: MeetingReminderPolicy.detectionDelay(isBrowser: false, isHuddle: false))
+    private func pollMicrophone() async {
+        guard MicrophoneActivity.supported, !microphonePollInProgress else { return }
+        microphonePollInProgress = true
+        defer { microphonePollInProgress = false }
+        let excluded = MicrophoneActivity.excludedBundleIDs.union(ignoredMicrophoneApps)
+        let bundleID: String?
+        do {
+            bundleID = notificationsEnabled ? try await Task.detached(priority: .utility) {
+                try MicrophoneActivity.activeBundleID(excluding: excluded)
+            }.value : nil
+        } catch {
+            _ = microphoneReminder.update(active: nil, suppressed: false, now: .now)
             return
         }
-        let isSlack = bundleID == "com.tinyspeck.slackmacgap"
-        guard isSlack || BrowserMeetingDetectionService.browserApps.contains(bundleID) else { resetMeetingCandidate(); return }
-        guard !meetingLookupInProgress else { return }
-        meetingLookupInProgress = true
-        defer { meetingLookupInProgress = false }
-        let lookupGeneration = appActivationGeneration
-        if isSlack {
-            let pid = app.processIdentifier
-            let title = await Task.detached { Self.slackHuddleTitle(processID: pid) }.value
-            guard lookupGeneration == appActivationGeneration else { return }
-            guard let current = NSWorkspace.shared.frontmostApplication,
-                  current.bundleIdentifier == bundleID, current.processIdentifier == pid else { return }
-            guard let title else { resetMeetingCandidate(); return }
-            considerMeetingCandidate(key: "\(appKey)-\(title)", name: "Slack Huddle", pageTitle: title, delay: MeetingReminderPolicy.detectionDelay(isBrowser: false, isHuddle: true))
-            return
-        }
-        // NSAppleScript must execute on the main thread.
-        let lookup = BrowserMeetingDetectionService.browserPage(bundleID: bundleID)
-        let page = lookup.page
-        guard lookupGeneration == appActivationGeneration else { return }
-        guard let current = NSWorkspace.shared.frontmostApplication,
-              (current.bundleIdentifier == bundleID && current.processIdentifier == app.processIdentifier) || current.bundleIdentifier == Bundle.main.bundleIdentifier else { return }
-        if let failure = lookup.failure {
-            resetMeetingCandidate()
-            activeAppName = failure
-            return
-        }
-        guard let page, let platform = BrowserMeetingDetectionService.platform(for: page) else {
-            resetMeetingCandidate()
-            return
-        }
-        considerMeetingCandidate(key: "\(appKey)-\(page.url)", name: platform, pageTitle: page.title, delay: MeetingReminderPolicy.detectionDelay(isBrowser: true, isHuddle: platform == "Slack Huddle"))
-    }
-
-    private func considerMeetingCandidate(key rawKey: String, name: String, pageTitle: String?, delay: TimeInterval) {
-        let key = SHA256.hash(data: Data(rawKey.utf8)).map { String(format: "%02x", $0) }.joined()
-        activeAppName = name
-        if candidateKey != key {
-            candidateKey = key
-            candidateSince = Date()
-            reminderDeliveredForCurrentCandidate = handledCandidateKeys[key] != nil
-        }
-        guard notificationsEnabled, !reminderDeliveredForCurrentCandidate else { return }
-        // Reserve the reminder for an active calendar meeting even before its reminder delay.
-        // Persist suppression so this candidate cannot notify again when the event ends.
-        if !activeCalendarMeetings(at: Date()).isEmpty {
-            markMeetingCandidateHandled(key)
-            checkCalendarReminders()
-            return
-        }
-        guard let candidateSince, Date().timeIntervalSince(candidateSince) >= delay else { return }
-        markMeetingCandidateHandled(key)
-        guard !isRecording else { return }
-        deliverMeetingReminder(for: name, pageTitle: pageTitle, delay: delay, candidateKey: key)
-    }
-
-    private func resetMeetingCandidate() {
-        candidateSince = nil
-        candidateKey = nil
-        reminderDeliveredForCurrentCandidate = false
-        if !isRecording { activeAppName = "No meeting detected" }
-    }
-
-    private nonisolated static func slackHuddleTitle(processID: pid_t) -> String? {
-        guard let window = accessibilityFocusedWindow(processID: processID),
-              let title = accessibilityValue(window, kAXTitleAttribute) as? String,
-              title.lowercased().hasPrefix("huddle") else { return nil }
-        return title
-    }
-
-    private nonisolated static func accessibilityValue(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
-        AXUIElementSetMessagingTimeout(element, 0.2)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
-        return value
-    }
-
-    private nonisolated static func accessibilityFocusedWindow(processID: pid_t) -> AXUIElement? {
-        // Read only the target app's focused window; never enumerate screen windows.
-        // Permission is requested explicitly from Settings, not during polling.
-        guard AXIsProcessTrusted() else { return nil }
-        let application = AXUIElementCreateApplication(processID)
-        guard let window = accessibilityValue(application, kAXFocusedWindowAttribute),
-              CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
-        return (window as! AXUIElement)
-    }
-
-    private func deliverMeetingReminder(for meetingName: String, pageTitle: String?, delay: TimeInterval, candidateKey: String) {
-        Task {
-            guard notificationsEnabled, !isRecording, self.candidateKey == candidateKey else { return }
-            // Recheck after the task hop in case the calendar meeting has just started.
-            if !activeCalendarMeetings(at: Date()).isEmpty {
-                checkCalendarReminders()
-                return
+        guard excluded == MicrophoneActivity.excludedBundleIDs.union(ignoredMicrophoneApps) else { return }
+        let active = bundleID != nil
+        let id = "microphone-reminder"
+        if active != microphoneActive {
+            microphoneActive = active
+            if !active {
+                remindedBundleID = nil
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
             }
-            let content = UNMutableNotificationContent()
-            content.title = "Meeting detected"
-            content.body = "You’ve been in \(meetingName) for \(MeetingReminderPolicy.durationDescription(delay)). Record this conversation locally?"
-            if let pageTitle { content.subtitle = pageTitle }
-            content.sound = .default
-            content.categoryIdentifier = "meeting-reminder"
-            let request = UNNotificationRequest(identifier: "meeting-reminder-\(UUID().uuidString)", content: content, trigger: nil)
-            do {
-                try await UNUserNotificationCenter.current().add(request)
-            } catch {
-                logger.error("Could not deliver meeting reminder: \(error.localizedDescription)")
-            }
+        }
+        let suppressed = isRecording || !notificationsEnabled ||
+            (active && !microphoneReminder.handled && !activeCalendarMeetings(at: Date()).isEmpty)
+        guard microphoneReminder.update(active: active, suppressed: suppressed, now: .now), let bundleID else { return }
+        remindedBundleID = bundleID
+        let name = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.localizedName ?? bundleID
+        let content = UNMutableNotificationContent()
+        content.title = "\(name) is using your microphone"
+        content.body = "Would you like to record this conversation?"
+        content.sound = .default
+        content.categoryIdentifier = "microphone-reminder"
+        content.userInfo = ["bundleID": bundleID]
+        do {
+            try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        } catch {
+            logger.error("Could not deliver microphone reminder: \(error.localizedDescription)")
         }
     }
 }

@@ -18,9 +18,12 @@ final class RecordingFolderTests: XCTestCase {
         try library.setAudioFolder(folder)
         let reloaded = MeetingLibraryService(database: database, libraryDirectory: folder, userDefaults: defaults)
         let id = UUID()
-        XCTAssertEqual(reloaded.meetingDirectory(for: id).path, folder.appendingPathComponent(id.uuidString).path)
+        // A security-scoped bookmark can return /private/var for /var.
+        let meetingFolder = reloaded.meetingDirectory(for: id)
+        XCTAssertEqual(meetingFolder.deletingLastPathComponent().standardizedFileURL.path, folder.standardizedFileURL.path)
+        XCTAssertEqual(meetingFolder.lastPathComponent, id.uuidString)
         XCTAssertThrowsError(try reloaded.setAudioFolder(folder.appendingPathComponent("missing")))
-        XCTAssertEqual(reloaded.recordingsDirectory.path, folder.path)
+        XCTAssertEqual(reloaded.recordingsDirectory.standardizedFileURL.path, folder.standardizedFileURL.path)
         try reloaded.setAudioFolder(nil)
         XCTAssertNil(MeetingLibraryService(database: database, libraryDirectory: folder, userDefaults: defaults).customAudioFolder)
     }

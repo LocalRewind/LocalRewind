@@ -8,6 +8,10 @@ final class MeetingLibraryService: ObservableObject {
     private let libraryDirectory: URL
     private let userDefaults: UserDefaults
     private static let audioFolderKey = "recordingAudioFolder"
+#if LOCAL_REWIND_APP_STORE
+    private static let bookmarksKey = "recordingFolderBookmarks"
+    private var accessedFolders: [URL] = []
+#endif
     var onError: ((String) -> Void)?
     var onDelete: ((Meeting) -> Void)?
     var onProjectMeetingRemoved: ((UUID) -> Void)?
@@ -18,7 +22,29 @@ final class MeetingLibraryService: ObservableObject {
         self.libraryDirectory = libraryDirectory
         self.userDefaults = userDefaults
         self.customAudioFolder = userDefaults.string(forKey: Self.audioFolderKey).map { URL(fileURLWithPath: $0, isDirectory: true) }
+#if LOCAL_REWIND_APP_STORE
+        // Existing recordings can still live in a previously selected folder.
+        var bookmarks = userDefaults.dictionary(forKey: Self.bookmarksKey) as? [String: Data] ?? [:]
+        for (path, data) in bookmarks {
+            var stale = false
+            guard let folder = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI],
+                                        relativeTo: nil, bookmarkDataIsStale: &stale),
+                  folder.startAccessingSecurityScopedResource() else { continue }
+            accessedFolders.append(folder)
+            if path == customAudioFolder?.path { customAudioFolder = folder }
+            if stale, let refreshed = try? folder.bookmarkData(options: .withSecurityScope) {
+                bookmarks[path] = refreshed
+                userDefaults.set(bookmarks, forKey: Self.bookmarksKey)
+            }
+        }
+#endif
     }
+
+#if LOCAL_REWIND_APP_STORE
+    deinit {
+        for folder in accessedFolders { folder.stopAccessingSecurityScopedResource() }
+    }
+#endif
 
     @Published private(set) var customAudioFolder: URL?
 
@@ -28,6 +54,11 @@ final class MeetingLibraryService: ObservableObject {
             guard values.isDirectory == true, values.isWritable == true else {
                 throw CocoaError(.fileWriteNoPermission)
             }
+#if LOCAL_REWIND_APP_STORE
+            var bookmarks = userDefaults.dictionary(forKey: Self.bookmarksKey) as? [String: Data] ?? [:]
+            bookmarks[folder.path] = try folder.bookmarkData(options: .withSecurityScope)
+            userDefaults.set(bookmarks, forKey: Self.bookmarksKey)
+#endif
         }
         userDefaults.set(folder?.path, forKey: Self.audioFolderKey)
         customAudioFolder = folder

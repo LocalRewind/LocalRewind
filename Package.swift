@@ -8,6 +8,8 @@ let profilerPath = ProcessInfo.processInfo.environment["LOCAL_REWIND_PROFILER_PA
 
 let debuggingEnabled = ProcessInfo.processInfo.environment["LOCAL_REWIND_DEBUGGING"] == "1"
 
+let appStore = ProcessInfo.processInfo.environment["LOCAL_REWIND_APP_STORE"] == "1"
+
 let package = Package(
     name: "LocalRecorder",
     platforms: [.macOS(.v14)],
@@ -41,6 +43,7 @@ let package = Package(
                 .product(name: "ProfilerTelemetry", package: "LocalRewindStressTester")
             ] : []),
             swiftSettings: (profilingEnabled ? [.define("LOCAL_REWIND_PROFILING")] : [])
+                + (appStore ? [.define("LOCAL_REWIND_APP_STORE")] : [])
                 + (debuggingEnabled ? [.define("LOCAL_REWIND_DEBUGGING")] : []),
             linkerSettings: [.linkedLibrary("sqlite3")]
         ),

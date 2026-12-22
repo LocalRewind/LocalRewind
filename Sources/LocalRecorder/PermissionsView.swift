@@ -4,7 +4,6 @@ import Speech
 import CoreGraphics
 import UserNotifications
 import AppKit
-@preconcurrency import ApplicationServices
 import UniformTypeIdentifiers
 import ServiceManagement
 
@@ -218,7 +217,11 @@ private struct RewindArchiveSettingsView: View {
 
 struct GeneralSettingsView: View {
     @ObservedObject var model: RecorderModel
+#if !LOCAL_REWIND_APP_STORE
     @State private var launchAtLogin = UserDefaults.standard.object(forKey: "launchAtLoginEnabled") as? Bool ?? true
+#else
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+#endif
     @State private var launchAtLoginError: String?
     @State private var audioFolderError: String?
 
@@ -244,6 +247,9 @@ struct GeneralSettingsView: View {
                 Toggle(isOn: $model.showDockIcon) {
                     SettingsRowLabel("Always show in Dock", detail: "When off, the Dock icon appears only while a window is open.")
                 }
+            }
+            Section("Privacy") {
+                Link("Privacy Policy", destination: URL(string: "https://localrewind.com/privacy/")!)
             }
             Section("Audio storage") {
                 HStack {
@@ -288,27 +294,70 @@ struct GeneralSettingsView: View {
 }
 
 struct NotificationsSettingsView: View {
+    @State private var invalidApp = false
     @ObservedObject var model: RecorderModel
 
     var body: some View {
         Form {
             Section {
                 Toggle(isOn: $model.notificationsEnabled) {
-                    SettingsRowLabel("Meeting reminders", detail: "Ask once per detected meeting whether to record.")
+                    SettingsRowLabel("Meeting reminders", detail: MicrophoneActivity.supported ? "Ask whether to record when another app uses audio input or a calendar meeting starts." : "Ask whether to record when a calendar meeting starts.")
                 }
             SettingsDescription("Choose Not now in a reminder to dismiss it.")
             }
             Section {
-                LabeledContent("Meeting app", value: "After \(MeetingReminderPolicy.durationDescription(MeetingReminderPolicy.nativeAppDelay))")
-                LabeledContent("Recognized meeting page", value: "After \(MeetingReminderPolicy.durationDescription(MeetingReminderPolicy.browserDelay))")
-                LabeledContent("Slack desktop huddle", value: "After \(MeetingReminderPolicy.durationDescription(MeetingReminderPolicy.huddleDelay))")
+                if MicrophoneActivity.supported {
+                    LabeledContent("Microphone active", value: "After \(MeetingReminderPolicy.durationDescription(MicrophoneReminder.delay))")
+                    SettingsDescription("One reminder per continuous session, even if you switch apps. Dictation and other audio input can also trigger a reminder.")
+                }
                 LabeledContent("Calendar meeting", value: "\(MeetingReminderPolicy.durationDescription(MeetingReminderPolicy.calendarDelay).capitalized) after start")
-            SettingsDescription("Chrome, Chrome Canary, Safari, Brave, and Edge require Automation access. Slack requires Accessibility access and a focused window whose title starts with Huddle. Calendar reminders require Calendar access.")
+                SettingsDescription("Calendar reminders require Calendar access and take priority.")
             } header: {
                 Text("When reminders appear")
             }
+            if MicrophoneActivity.supported {
+                Section("Ignored apps") {
+                    Button(action: chooseIgnoredApp) {
+                        Label("Add App…", systemImage: "plus")
+                    }
+                    SettingsDescription("You can also choose “Never suggest for this app” in a microphone reminder. Ignoring a browser applies to all its sites. Calendar reminders are unaffected.")
+                    ForEach(model.meetingDetection.ignoredMicrophoneApps.sorted(), id: \.self) { id in
+                        HStack {
+                            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                                SettingsRowLabel(FileManager.default.displayName(atPath: url.path), detail: id)
+                                    .textSelection(.enabled)
+                            } else {
+                                Text(id).textSelection(.enabled)
+                            }
+                            Spacer()
+                            Button("Remove") {
+                                model.meetingDetection.setMicrophoneIgnored(false, bundleID: id)
+                            }
+                            .accessibilityLabel("Remove \(id) from ignored apps")
+                        }
+                    }
+                }
+            }
         }
         .toggleStyle(.switch)
+        .alert("Couldn’t identify this app", isPresented: $invalidApp) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Choose an application with a valid bundle ID.")
+        }
+    }
+
+    private func chooseIgnoredApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL.applicationDirectory
+        panel.prompt = "Add"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let id = MicrophoneActivity.bundleID(for: url) else {
+            invalidApp = true
+            return
+        }
+        model.meetingDetection.setMicrophoneIgnored(true, bundleID: id)
     }
 }
 
@@ -414,35 +463,32 @@ struct AssistantSettingsView: View {
                 Text("Search model")
             }
 
-            Section("Transcript processing") {
-                SettingsSliderRow(
-                    title: "Notes amount per step", valueLabel: "\(model.answeringTimelineBatchSize) messages",
-                    help: "Higher values process more transcript messages in each step, which can reduce the number of model calls. They use more working memory. Lower values use smaller requests and may be easier on memory, but can take longer.",
-                    value: Binding(get: { Double(model.answeringTimelineBatchSize) }, set: { model.answeringTimelineBatchSize = Int($0.rounded()) }),
-                    range: 1...32, step: 1, minimumLabel: "1", maximumLabel: "32")
-                SettingsSliderRow(
-                    title: "Transcript amount per question", valueLabel: "\(model.answeringQuestionChunkTokenSize.formatted()) tokens",
-                    help: "Higher values let each Ask request consider more transcript context and can reduce the number of chunks. They use more memory and can make each response slower. Lower values use smaller requests but may require more calls and split related discussion across chunks.",
-                    value: Binding(get: { Double(model.answeringQuestionChunkTokenSize) }, set: { model.answeringQuestionChunkTokenSize = Int($0.rounded()) }),
-                    range: 1_000...8_000, step: 500, minimumLabel: "1K", maximumLabel: "8K")
-            }
-
-            if model.answeringModel == .qwen3_4b {
-                Section {
-                    DisclosureGroup("Advanced", isExpanded: $showsAdvancedOptions) {
-                        Text("Higher limits can use more unified memory and may cause the app to run out of memory. Adjust with care.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.vertical, 6)
+            Section {
+                DisclosureGroup("Advanced", isExpanded: $showsAdvancedOptions) {
+                    Label("Changing these settings can cause the app to run out of memory or stop working. Restore defaults if you encounter problems.", systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Transcript processing").font(.headline)
+                    SettingsSliderRow(
+                        title: "Notes amount per step", valueLabel: "\(model.answeringTimelineBatchSize) messages",
+                        help: "Higher values process more transcript messages in each step, which can reduce the number of model calls. They use more working memory. Lower values use smaller requests and may be easier on memory, but can take longer.",
+                        value: Binding(get: { Double(model.answeringTimelineBatchSize) }, set: { model.answeringTimelineBatchSize = Int($0.rounded()) }),
+                        range: 1...32, step: 1, minimumLabel: "1", maximumLabel: "32")
+                    SettingsSliderRow(
+                        title: "Transcript amount per question", valueLabel: "\(model.answeringQuestionChunkTokenSize.formatted()) tokens",
+                        help: "Higher values let each Ask request consider more transcript context and can reduce the number of chunks. They use more memory and can make each response slower. Lower values use smaller requests but may require more calls and split related discussion across chunks.",
+                        value: Binding(get: { Double(model.answeringQuestionChunkTokenSize) }, set: { model.answeringQuestionChunkTokenSize = Int($0.rounded()) }),
+                        range: 1_000...8_000, step: 500, minimumLabel: "1K", maximumLabel: "8K")
+                    if model.answeringModel == .qwen3_4b {
+                        Text("Qwen limits").font(.headline)
                         SettingsSliderRow(
                             title: "Meeting text per request", valueLabel: "\(model.answeringContextWindow / 1_024)K tokens",
                             help: "Higher values let Qwen3 use more meeting transcript at once, which can help with long meetings and references to earlier details. They use more unified memory and may slow inference. Lower values save memory but can require more chunks or leave older context out. Macs with limited unified memory should start lower.",
                             value: Binding(get: { Double(model.answeringContextWindow) }, set: { model.answeringContextWindow = Int($0.rounded()) }),
                             range: 4_096...65_536, step: 4_096, minimumLabel: "4K", maximumLabel: "64K")
                         SettingsSliderRow(
-                            title: "Maximum answer size", valueLabel: "\(model.answeringKVCacheSize / 1_024)K tokens",
-                            help: "Higher values allow longer generated answers but can use more unified memory. Lower values reduce memory use but may cut off long answers. This setting is capped by the meeting text setting above.",
+                            title: "Context cache capacity", valueLabel: "\(model.answeringKVCacheSize / 1_024)K tokens",
+                            help: "Controls how many tokens Qwen can retain in its KV cache. Higher values use more memory. The effective limit cannot exceed Meeting text per request.",
                             value: Binding(get: { Double(model.answeringKVCacheSize) }, set: { model.answeringKVCacheSize = Int($0.rounded()) }),
                             range: 4_096...65_536, step: 4_096, minimumLabel: "4K", maximumLabel: "64K")
                         SettingsSliderRow(
@@ -450,6 +496,9 @@ struct AssistantSettingsView: View {
                             help: "This sets the maximum size of MLX’s pool of unused buffers that may be reused later; it does not reserve all of this memory up front. Higher values can reduce repeated allocation work but may keep more unified memory in use. Lower values free unused buffers sooner, with possible extra allocation work. A lower setting can help when other apps need memory or the Mac has less unified memory.",
                             value: Binding(get: { Double(model.answeringMLXCacheLimitBytes / (1_024 * 1_024)) }, set: { model.answeringMLXCacheLimitBytes = Int($0.rounded()) * 1_024 * 1_024 }),
                             range: 64...2_048, step: 64, minimumLabel: "64 MB", maximumLabel: "2 GB")
+                    }
+                    Button("Restore Defaults") {
+                        model.restoreAdvancedAssistantDefaults()
                     }
                 }
             }
@@ -637,7 +686,6 @@ struct MissingPermissionsNotice: View {
 
 struct PermissionsView: View {
     @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-    @State private var accessibilityEnabled = AXIsProcessTrusted()
     @State private var notifications: UNAuthorizationStatus = .notDetermined
     @State private var message: String?
 
@@ -665,16 +713,6 @@ struct PermissionsView: View {
                             await refresh()
                         }
                     } else { open("x-apple.systempreferences:com.apple.Notifications-Settings.extension") }
-                }
-                permission("Browser Automation", icon: "globe", detail: "Optional access to the active page title and URL in Chrome, Chrome Canary, Safari, Brave, or Edge. macOS asks separately for each browser when meeting detection first reads its tab.", status: "Managed by macOS", action: "Open Settings") {
-                    settings("Privacy_Automation")
-                }
-                permission("Accessibility for Slack", icon: "accessibility", detail: "Optional permission to read Slack’s focused window title. Titles starting with Huddle trigger reminders after \(MeetingReminderPolicy.durationDescription(MeetingReminderPolicy.huddleDelay)) while active.", status: accessibilityEnabled ? "Enabled" : "Not enabled",
-                           action: accessibilityEnabled ? "Open Settings" : "Enable") {
-                    if !accessibilityEnabled {
-                        accessibilityEnabled = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-                    }
-                    settings("Privacy_Accessibility")
                 }
             SettingsDescription("macOS manages access. Permissions you’ve previously denied can be changed in System Settings.")
             } header: {
@@ -736,7 +774,6 @@ struct PermissionsView: View {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         let permissions = PermissionSnapshot.current(notifications: settings.authorizationStatus)
         microphone = permissions.microphone
-        accessibilityEnabled = permissions.accessibility
         notifications = permissions.notifications
     }
 

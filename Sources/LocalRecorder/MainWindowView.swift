@@ -1,7 +1,6 @@
 import SwiftUI
 import AVFoundation
 import AppKit
-import ApplicationServices
 import UserNotifications
 
 private struct FirstLaunchOnboardingView: View {
@@ -11,7 +10,6 @@ private struct FirstLaunchOnboardingView: View {
     @State private var page = 0
     @State private var microphoneGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
     @State private var notificationsGranted = false
-    @State private var accessibilityGranted = AXIsProcessTrusted()
     @State private var permissionMessage: String?
 
     private let steps = ["Welcome", "Permissions", "Models", "Ready"]
@@ -110,8 +108,6 @@ private struct FirstLaunchOnboardingView: View {
                 permissionCard(icon: "speaker.wave.2", title: "System audio", detail: "macOS requests System Audio Recording Only access when you first record. No screen or video capture.", status: "Requested on first recording", button: nil, action: {}, isEnabled: false)
                 Divider()
                 permissionCard(icon: "bell", title: "Meeting reminders", detail: "Optional notifications when a meeting starts.", status: notificationsGranted ? "Enabled" : "Optional", button: notificationsGranted ? "Enabled" : "Allow", action: requestNotifications, isEnabled: notificationsGranted)
-                Divider()
-                permissionCard(icon: "bubble.left.and.bubble.right", title: "Slack Huddles", detail: "Optional Accessibility access to recognize Huddles. Browser detection requests Automation separately.", status: accessibilityGranted ? "Enabled" : "Optional", button: accessibilityGranted ? "Enabled" : "Set Up", action: requestAccessibility, isEnabled: accessibilityGranted)
             }
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
             if let permissionMessage {
@@ -240,18 +236,10 @@ private struct FirstLaunchOnboardingView: View {
         }
     }
 
-    private func requestAccessibility() {
-        accessibilityGranted = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-        if !accessibilityGranted {
-            permissionMessage = "Allow Local Rewind in System Settings → Privacy & Security → Accessibility, then return here."
-        }
-    }
-
     private func refreshPermissions() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         let permissions = PermissionSnapshot.current(notifications: settings.authorizationStatus)
         microphoneGranted = permissions.microphoneGranted
-        accessibilityGranted = permissions.accessibility
         notificationsGranted = permissions.notificationsGranted
     }
 }
@@ -287,7 +275,6 @@ struct MainWindowView: View {
         let permissions = PermissionSnapshot.current(notifications: settings.authorizationStatus)
         var names: [String] = []
         if !permissions.microphoneGranted { names.append("Microphone") }
-        if !permissions.accessibility { names.append("Accessibility for Slack (optional)") }
         if !permissions.notificationsGranted {
             names.append("Notifications (optional)")
         }

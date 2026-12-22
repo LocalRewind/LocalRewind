@@ -12,7 +12,6 @@ final class RecordingLifecycleService: ObservableObject {
     @Published private(set) var unsavedRecordings: [Meeting] = []
     @Published private(set) var recoveryError: String?
 
-    var activeAppName: () -> String = { "No meeting detected" }
     var onSessionChanged: (() -> Void)?
     var onRecordingFailed: (() -> Void)?
     var onRecordingSaved: ((Meeting) -> Void)?
@@ -148,8 +147,6 @@ final class RecordingLifecycleService: ObservableObject {
         elapsedTimer?.invalidate(); elapsedTimer = nil
         let currentPause = pausedAt.map { Date().timeIntervalSince($0) } ?? 0
         let duration = Date().timeIntervalSince(started) - totalPausedDuration - currentPause
-        let appName = activeAppName()
-        let app = appName == "No meeting detected" ? "Meeting" : appName
         let microphoneURL = microphoneRecording?.url
         let meetingID = UUID()
         let meetingFolder = libraryService.meetingDirectory(for: meetingID)
@@ -177,7 +174,7 @@ final class RecordingLifecycleService: ObservableObject {
             let micPlacement = self.audioService.compositionTime(from: microphoneRecording?.firstHostTime, relativeTo: earliest).seconds
             let sysPlacement = self.audioService.compositionTime(from: systemRecording?.firstHostTime, relativeTo: earliest).seconds
             let hasAlignment = microphoneRecording?.firstHostTime != nil && systemRecording?.firstHostTime != nil
-            let recording = Meeting(id: meetingID, title: "Meeting", date: started, duration: duration, appName: app,
+            let recording = Meeting(id: meetingID, title: "Meeting", date: started, duration: duration, appName: "Meeting",
                                     fileURL: savedMicrophoneURL, systemAudioURL: systemURL, combinedURL: nil,
                                     microphonePlacement: hasAlignment ? micPlacement : 0,
                                     systemPlacement: hasAlignment ? sysPlacement : 0)

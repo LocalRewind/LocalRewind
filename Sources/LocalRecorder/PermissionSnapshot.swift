@@ -1,10 +1,8 @@
 import AVFoundation
-import ApplicationServices
 import UserNotifications
 
 struct PermissionSnapshot {
     let microphone: AVAuthorizationStatus
-    let accessibility: Bool
     let notifications: UNAuthorizationStatus
 
     var microphoneGranted: Bool { microphone == .authorized }
@@ -14,6 +12,6 @@ struct PermissionSnapshot {
 
     static func current(notifications: UNAuthorizationStatus) -> Self {
         Self(microphone: AVCaptureDevice.authorizationStatus(for: .audio),
-             accessibility: AXIsProcessTrusted(), notifications: notifications)
+             notifications: notifications)
     }
 }

@@ -29,8 +29,11 @@ struct RecordingBar: View {
                     .foregroundStyle(model.isRecording ? .red : .blue)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(model.isPaused ? "Recording paused" : (model.isRecording ? "Recording meeting" : "Ready to record")).font(.title3.bold())
-                    Text(model.isRecording ? "\(model.formatted(model.elapsed)) · \(model.activeAppName)" : model.activeAppName)
-                        .font(.subheadline).foregroundStyle(.secondary)
+                    if model.isRecording {
+                        Text(model.formatted(model.elapsed)).font(.subheadline).foregroundStyle(.secondary)
+                    } else if model.meetingDetection.microphoneActive {
+                        Text("Microphone active").font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 if model.isRecording {

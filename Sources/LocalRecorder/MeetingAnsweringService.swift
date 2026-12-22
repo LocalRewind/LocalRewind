@@ -121,8 +121,8 @@ enum AnsweringModel: String, CaseIterable, Identifiable, Sendable {
 
 enum MeetingModelConfiguration {
     // Keep this in one place so the MLX context budget is easy to tune later.
-    static let defaultContextWindow = 32_768
-    static let defaultKVCacheSize = 32_768
+    static let defaultContextWindow = 4_096
+    static let defaultKVCacheSize = 4_096
     static let defaultMLXCacheLimitBytes = 512 * 1_024 * 1_024
     static let defaultTimelineBatchSize = 6
     static let defaultQuestionChunkTokenSize = 2_500

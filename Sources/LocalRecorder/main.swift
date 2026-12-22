@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import ApplicationServices
 import Combine
 import CoreGraphics
 import CoreAudio
@@ -161,10 +160,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         #if LOCAL_REWIND_PROFILING
         RecorderProfiler.shared.start()
         #endif
+#if !LOCAL_REWIND_APP_STORE
         let launchAtLoginPreference = UserDefaults.standard.object(forKey: "launchAtLoginEnabled") as? Bool ?? true
         if launchAtLoginPreference, SMAppService.mainApp.status == .notRegistered {
             try? SMAppService.mainApp.register()
         }
+#endif
         recorderStatusItem = RecorderStatusItem(model: model)
         // Settings is created only when explicitly requested.
         updateDockVisibility()
@@ -176,10 +177,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let startAction = UNNotificationAction(identifier: "start-recording", title: "Start recording", options: [.foreground])
         let skipAction = UNNotificationAction(identifier: "skip-recording", title: "Not now", options: [])
         let meetingCategory = UNNotificationCategory(identifier: "meeting-reminder", actions: [startAction, skipAction], intentIdentifiers: [], options: [])
+        let ignoreAction = UNNotificationAction(identifier: "ignore-microphone-app", title: "Never suggest for this app", options: [])
+        let microphoneCategory = UNNotificationCategory(identifier: "microphone-reminder", actions: [startAction, skipAction, ignoreAction], intentIdentifiers: [], options: [])
         let stopAction = UNNotificationAction(identifier: "stop-recording", title: "Stop recording", options: [.foreground])
         let keepAction = UNNotificationAction(identifier: "keep-recording", title: "Keep recording", options: [])
         let endCategory = UNNotificationCategory(identifier: "meeting-end-reminder", actions: [stopAction, keepAction], intentIdentifiers: [], options: [])
-        notificationCenter.setNotificationCategories([meetingCategory, endCategory])
+        notificationCenter.setNotificationCategories([meetingCategory, microphoneCategory, endCategory])
         notificationCenter.requestAuthorization(options: [.alert, .sound]) { _, _ in }
         model.startMonitoring()
         NotificationCenter.default.addObserver(self, selector: #selector(handleShowMainWindow), name: Self.showMainWindowNotification, object: nil)
@@ -317,6 +320,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if response.actionIdentifier == "ignore-microphone-app",
+           let bundleID = response.notification.request.content.userInfo["bundleID"] as? String {
+            Task { @MainActor [weak self] in
+                self?.model.meetingDetection.setMicrophoneIgnored(true, bundleID: bundleID)
+            }
+        }
         if response.actionIdentifier == "start-recording" {
             Task { @MainActor [weak self] in self?.model.startRecording() }
         }
@@ -385,13 +394,6 @@ enum MeetingProcessingStep: Int, CaseIterable, Hashable, Sendable {
 
 enum MeetingReminderPolicy {
     static let calendarDelay: TimeInterval = 30
-    static let browserDelay: TimeInterval = 60
-    static let nativeAppDelay: TimeInterval = 240
-    static let huddleDelay: TimeInterval = 10
-
-    static func detectionDelay(isBrowser: Bool, isHuddle: Bool) -> TimeInterval {
-        isHuddle ? huddleDelay : (isBrowser ? browserDelay : nativeAppDelay)
-    }
 
     static func calendarHasPriority(start: Date, end: Date, now: Date) -> Bool {
         start <= now && end > now
@@ -413,10 +415,8 @@ enum MeetingReminderPolicy {
 
     static func durationDescription(_ delay: TimeInterval) -> String {
         switch delay {
-        case 10: "about 10 seconds"
         case 30: "about 30 seconds"
         case 60: "about 1 minute"
-        case 240: "about 4 minutes"
         default: "about \(Int(delay)) seconds"
         }
     }
@@ -434,7 +434,6 @@ final class RecorderModel: NSObject, ObservableObject {
         libraryService.meetingIDsByProject
     }
     var isRecording: Bool { recordingService.isRecording }
-    var activeAppName: String { meetingDetection.activeAppName }
     var elapsed: TimeInterval { recordingService.elapsed }
     var isPaused: Bool { recordingService.isPaused }
     @Published var notificationsEnabled: Bool = true {
@@ -491,6 +490,16 @@ final class RecorderModel: NSObject, ObservableObject {
             }
         }
     }
+    func restoreAdvancedAssistantDefaults() {
+        answeringTimelineBatchSize = MeetingModelConfiguration.defaultTimelineBatchSize
+        answeringQuestionChunkTokenSize = MeetingModelConfiguration.defaultQuestionChunkTokenSize
+        if answeringModel == .qwen3_4b {
+            answeringContextWindow = MeetingModelConfiguration.defaultContextWindow
+            answeringKVCacheSize = MeetingModelConfiguration.defaultKVCacheSize
+            answeringMLXCacheLimitBytes = MeetingModelConfiguration.defaultMLXCacheLimitBytes
+        }
+    }
+
     @Published var answeringContextWindow: Int = MeetingModelConfiguration.defaultContextWindow {
         didSet {
             guard !suppressSettingsPersistence else { return }
@@ -561,7 +570,6 @@ final class RecorderModel: NSObject, ObservableObject {
     lazy var recordingService: RecordingLifecycleService = {
         let service = RecordingLifecycleService(audioService: audioService, libraryService: libraryService,
                                                 recoveryDirectory: libraryDirectory.appendingPathComponent("Unsaved Recordings"))
-        service.activeAppName = { [weak self] in self?.activeAppName ?? "No meeting detected" }
         service.onSessionChanged = { [weak self] in self?.meetingDetection.clearEndReminders() }
         service.onRecordingFailed = {
             NotificationCenter.default.post(name: Notification.Name("LocalRecorder.showMainWindow"), object: nil)
